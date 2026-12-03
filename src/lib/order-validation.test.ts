@@ -467,7 +467,7 @@ test("requires SSN for every certificate type", () => {
   }
 });
 
-test("order document stores secrets only as ciphertext in confidentialData", () => {
+test("order document stores secrets only as ciphertext in confidentialData", async () => {
   const doc = new Order({
     publicNumber: "USVC-BI-20260921-TEST01",
     stateSlug: "alabama",
@@ -504,7 +504,7 @@ test("order document stores secrets only as ciphertext in confidentialData", () 
     pricing: { serviceCents: 14900, rushCents: 0, totalCents: 14900 },
     amountCents: 14900,
   });
-  assert.equal(doc.validateSync(), undefined);
+  await doc.validate();
   assert.equal((doc as any).requestorSsn, undefined);
   assert.equal((doc as any).paymentCard, undefined);
   assert.equal(doc.confidentialData.ssnEnc, "v1.v1.aXY=.Y2lwaGVy.dGFn");
