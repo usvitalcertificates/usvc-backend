@@ -39,7 +39,7 @@ function baseOrder() {
 }
 
 describe("confidentialData at rest", () => {
-  test("encrypted doc contains no plaintext SSN or card material", () => {
+  test("encrypted doc contains no plaintext SSN or card material", async () => {
     const ssn = "123-45-6789";
     const pan = "4111111111111111";
     const doc = new Order({
@@ -53,7 +53,7 @@ describe("confidentialData at rest", () => {
         encryptedAt: new Date(),
       },
     });
-    assert.equal(doc.validateSync(), undefined);
+    await doc.validate();
     const raw = JSON.stringify(doc.toObject());
     assert.ok(!raw.includes(ssn), "raw SSN must not appear in the stored document");
     assert.ok(!raw.includes(pan), "raw PAN must not appear in the stored document");
