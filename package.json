@@ -37,12 +37,12 @@
     "express-rate-limit": "latest",
     "helmet": "latest",
     "jsonwebtoken": "latest",
-    "mongoose": "^9.10.1",
-    "multer": "^2.4.0",
+    "mongoose": "^9.13.2",
+    "multer": "^2.5.0",
     "otpauth": "latest",
     "qrcode": "^1.5.4",
     "stripe": "^22.6.2",
-    "zod": "latest"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
