@@ -424,8 +424,9 @@ test("blocks temporarily unavailable California counties", () => {
   assert.equal(isCountyTemporarilyUnavailable("AL", "Lake"), false);
 });
 
-test("rejects Vermont and Wyoming submissions (listed but not orderable)", () => {
+test("rejects Puerto Rico, Vermont and Wyoming submissions (listed but not orderable)", () => {
   for (const [slug, code, name] of [
+    ["puerto-rico", "PR", "Puerto Rico"],
     ["vermont", "VT", "Vermont"],
     ["wyoming", "WY", "Wyoming"],
   ] as const) {

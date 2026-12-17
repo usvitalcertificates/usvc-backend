@@ -325,8 +325,8 @@ export function validateOrderSubmission(
   opts?: { requireCard?: boolean; storedSsn?: boolean },
 ): OrderValidationResult {
   const errors: Record<string, string> = {};
-  // Vermont + Wyoming are listed but not accepting orders.
-  if (["VT", "WY"].includes(input.stateCode.toUpperCase())) {
+  // Puerto Rico, Vermont + Wyoming are listed but not accepting orders.
+  if (["PR", "VT", "WY"].includes(input.stateCode.toUpperCase())) {
     errors["state"] = "We don't currently accept orders for this state.";
     return { ok: false, errors };
   }

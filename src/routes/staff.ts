@@ -6,7 +6,14 @@ import { requireActiveStaff, requireAuth, type AuthUser } from "../middleware/au
 import { ApiError } from "../middleware/errors.js";
 import { encryptSensitive } from "../lib/crypto.js";
 import { env } from "../config/env.js";
-import { latestSentToCsAt, queueAssignmentMatch } from "../lib/staff-queue.js";
+import {
+  claimConflictMessage,
+  claimMatch,
+  latestSentToCsAt,
+  notOwnerMessage,
+  queueAssignmentMatch,
+} from "../lib/staff-queue.js";
+import { ownerNameOf } from "../lib/staff-owner.js";
 import {
   adminAnalyticsQuerySchema,
   analyticsDateRange,
@@ -265,6 +272,8 @@ staffRouter.get("/orders", async (req, res, next) => {
         status: row.status,
         substatus: row.substatus ?? null,
         assignedToMe: !!row.assignedTo && String(row.assignedTo) === user.sub,
+        // Owner id lets a takeover name exactly whom the caller saw as owner.
+        assignedTo: row.assignedTo ? String(row.assignedTo) : null,
         assignedName: row.assignedTo ? (ownerNames.get(String(row.assignedTo)) ?? "Staff") : null,
         lastNote: row.notes?.at(-1)?.body?.slice(0, 140) ?? null,
         sentToCsAt: latestSentToCsAt(row.auditEvents) ?? null,
@@ -281,25 +290,43 @@ staffRouter.get("/orders", async (req, res, next) => {
 
 /**
  * Claim an order. Atomic: exactly one agent wins even under concurrency.
- * Only paid, unassigned orders can be claimed.
+ * Any paid order can be claimed: an unassigned one directly, an owned one by
+ * naming the current owner in `takeOverFrom` (the caller confirmed overwriting
+ * that person). A stale owner id never matches, so nobody is overwritten
+ * without the caller having seen their name.
  */
 staffRouter.post("/orders/:id/claim", async (req, res, next) => {
   try {
     const id = z.string().min(1).parse(req.params.id);
+    const { takeOverFrom } = z
+      .object({
+        takeOverFrom: z
+          .string()
+          .regex(/^[a-f\d]{24}$/i)
+          .optional(),
+      })
+      .parse(req.body ?? {});
     const user = reqUser(req);
+    if (takeOverFrom === user.sub) throw new ApiError(409, "You already own this order.");
     const order = await Order.findOneAndUpdate(
-      { _id: id, assignedTo: null, paymentStatus: "PAID" },
+      claimMatch(id, takeOverFrom),
       {
         $set: { assignedTo: user.sub },
-        $push: { auditEvents: orderEvent(user.sub, "order_claimed") },
+        $push: {
+          auditEvents: orderEvent(
+            user.sub,
+            "order_claimed",
+            takeOverFrom ? { takenOverFrom: takeOverFrom } : undefined,
+          ),
+        },
       },
       { returnDocument: "after", projection: { publicNumber: 1, status: 1 } },
     );
     if (!order) {
       const existing = await Order.findById(id, { assignedTo: 1, paymentStatus: 1 }).lean();
       if (!existing) throw new ApiError(404, "Order not found");
-      if (existing.assignedTo) throw new ApiError(409, "This order was already claimed.");
-      throw new ApiError(409, "Only paid orders can be claimed.");
+      const ownerName = await ownerNameOf(existing.assignedTo);
+      throw new ApiError(409, claimConflictMessage(existing, user.sub, ownerName));
     }
     res.json({ ok: true, publicNumber: order.publicNumber, status: order.status });
   } catch (e) {
@@ -371,11 +398,18 @@ staffRouter.get("/orders/:id", async (req, res, next) => {
     const order = await Order.findById(id, { confidentialData: 0, outreach: 0 }).lean();
     if (!order) throw new ApiError(404, "Order not found");
     const owner = order.assignedTo ? String(order.assignedTo) : null;
-    if (owner !== user.sub && user.role !== "ADMIN")
-      throw new ApiError(403, "Only the assigned agent or a super-admin may open this order.");
     const assignee = owner
       ? await StaffUser.findById(owner, { fullName: 1, email: 1 }).lean()
       : null;
+    // Ownership can be taken over at any time, so name the current owner: a
+    // previous owner with the order still open learns who has it now.
+    if (owner !== user.sub && user.role !== "ADMIN")
+      throw new ApiError(
+        403,
+        owner
+          ? `This order is now owned by ${assignee?.fullName || "another staff member"}. Take ownership from the queue to open it.`
+          : "This order is unassigned. Take ownership from the queue to open it.",
+      );
     const showPricing = canSeePricing(user.role);
     const { pricing, amountCents, ...rest } = order as Record<string, unknown>;
     const reference = await Order.findById(id, { "confidentialData.cardLast4": 1 }).lean();
@@ -405,8 +439,9 @@ staffRouter.post("/orders/:id/notes", async (req, res, next) => {
     const order = await Order.findById(id, { assignedTo: 1 }).lean();
     if (!order) throw new ApiError(404, "Order not found");
     const owner = order.assignedTo ? String(order.assignedTo) : null;
-    if (owner !== user.sub && user.role !== "ADMIN")
-      throw new ApiError(403, "Only the assigned agent or a super-admin may add notes.");
+    if (owner !== user.sub && user.role !== "ADMIN") {
+      throw new ApiError(403, notOwnerMessage(!!owner, await ownerNameOf(owner), "add notes"));
+    }
     const occurredAt = new Date();
     // Atomic $push: the doc is loaded with a projection, so save() here
     // would overwrite the unselected notes/auditEvents arrays.
