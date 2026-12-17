@@ -86,7 +86,10 @@ test("submitted PDF replacement preserves the old file on failure and forbids de
     assert.match(String(await invoke("post")), /save failed/);
     assert.deepEqual(operations, ["store", "link", "delete-new"]);
     operations.length = 0;
-    assert.match(String(await invoke("post", "FULFILLMENT", "other")), /assigned agent/);
+    assert.match(
+      String(await invoke("post", "FULFILLMENT", "other")),
+      /now owned by another staff member/,
+    );
     assert.deepEqual(operations, []);
     assert.equal(order.status, "SUBMITTED");
   } finally {

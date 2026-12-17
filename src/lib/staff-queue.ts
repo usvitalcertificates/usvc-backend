@@ -13,6 +13,42 @@ export function queueAssignmentMatch(
   return {};
 }
 
+/**
+ * Atomic claim filter. A plain claim only wins an unassigned order; a takeover
+ * names the owner the caller saw, so a stale screen never overwrites someone
+ * the caller was not warned about.
+ */
+export function claimMatch(id: string, takeOverFrom: string | undefined): Record<string, unknown> {
+  return { _id: id, paymentStatus: "PAID", assignedTo: takeOverFrom ?? null };
+}
+
+/** Why an atomic claim matched nothing, as the message shown to the caller. */
+export function claimConflictMessage(
+  existing: { assignedTo?: unknown; paymentStatus?: string },
+  callerSub: string,
+  ownerName: string | null,
+): string {
+  if (existing.paymentStatus !== "PAID") return "Only paid orders can be claimed.";
+  if (!existing.assignedTo)
+    return "This order was released and is unassigned now. Refresh and take ownership again.";
+  if (String(existing.assignedTo) === callerSub) return "You already own this order.";
+  return `This order is now owned by ${ownerName || "another staff member"}. Refresh and try again.`;
+}
+
+/**
+ * Message for a non-owner blocked from an owner-only action. Ownership can be
+ * taken over mid-work, so a previous owner is told who holds the order now.
+ */
+export function notOwnerMessage(
+  assigned: boolean,
+  ownerName: string | null | undefined,
+  action: string,
+): string {
+  return assigned
+    ? `This order is now owned by ${ownerName || "another staff member"}. Only the owner or a super-admin may ${action}.`
+    : `Only the assigned agent or a super-admin may ${action}.`;
+}
+
 type QueueAuditEvent = {
   action?: string;
   metadata?: { status?: string };
