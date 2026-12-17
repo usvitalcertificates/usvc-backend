@@ -17,6 +17,8 @@ import {
   validateOrderSubmission,
 } from "../lib/order-validation.js";
 import { Order } from "../models/order.js";
+import { notOwnerMessage } from "../lib/staff-queue.js";
+import { ownerNameOf } from "../lib/staff-owner.js";
 import { completeDirectPayment } from "../lib/direct-payment.js";
 import {
   newPaymentAttempt,
@@ -523,6 +525,12 @@ function canReveal(order: { assignedTo?: unknown }, user: AuthUser): boolean {
   return String(order.assignedTo) === user.sub;
 }
 
+/** 403 for an owner-only action, naming the current owner when there is one. */
+async function notOwnerError(order: { assignedTo?: unknown }, action: string): Promise<ApiError> {
+  const ownerName = await ownerNameOf(order.assignedTo);
+  return new ApiError(403, notOwnerMessage(!!order.assignedTo, ownerName, action));
+}
+
 const revealSchema = z.object({
   field: z.enum(["ssn", "card"]),
   reason: z.string().trim().min(1).max(500),
@@ -537,8 +545,7 @@ ordersRouter.post("/:id/reveal", requireAuth, revealLimiter, async (req, res, ne
     const user = (req as typeof req & { user: AuthUser }).user;
     const order = await Order.findById(id);
     if (!order) throw new ApiError(404, "Order not found");
-    if (!canReveal(order, user))
-      throw new ApiError(403, "Only the assigned agent or a super-admin may reveal this order.");
+    if (!canReveal(order, user)) throw await notOwnerError(order, "reveal this order");
     const secrets = order.confidentialData ?? ({} as Record<string, string>);
     if (field === "ssn") {
       if (!secrets.ssnEnc) throw new ApiError(404, "No SSN stored for this order.");
@@ -580,8 +587,7 @@ ordersRouter.get("/:id/audit", requireAuth, async (req, res, next) => {
     const user = (req as typeof req & { user: AuthUser }).user;
     const order = await Order.findById(id, { auditEvents: 1, assignedTo: 1 });
     if (!order) throw new ApiError(404, "Order not found");
-    if (!canReveal(order, user))
-      throw new ApiError(403, "Only the assigned agent or a super-admin may view this audit.");
+    if (!canReveal(order, user)) throw await notOwnerError(order, "view this audit");
     res.json({ auditEvents: order.auditEvents ?? [] });
   } catch (e) {
     next(e);
@@ -608,8 +614,7 @@ ordersRouter.patch("/:id/status", requireAuth, async (req, res, next) => {
       (!order.assignedTo || String(order.assignedTo) !== actor.sub)
     )
       throw new ApiError(403, "Take ownership of this order before marking it GTG.");
-    if (!canReveal(order, actor))
-      throw new ApiError(403, "Only the assigned agent or a super-admin may update this order.");
+    if (!canReveal(order, actor)) throw await notOwnerError(order, "update this order");
     if (order.paymentStatus !== "PAID") throw new ApiError(409, "A paid order is required.");
     if (!isAllowedStaffStatusTransition(order.status, status))
       throw new ApiError(422, "Order statuses must move forward one step at a time.");
@@ -772,8 +777,7 @@ function pdfSingle(req: Request, res: Response, next: NextFunction): void {
 async function loadRevealableOrder(id: string, actor: AuthUser) {
   const order = await Order.findById(id);
   if (!order) throw new ApiError(404, "Order not found");
-  if (!canReveal(order, actor))
-    throw new ApiError(403, "Only the assigned agent or a super-admin may access this order.");
+  if (!canReveal(order, actor)) throw await notOwnerError(order, "access this order");
   return order;
 }
 
